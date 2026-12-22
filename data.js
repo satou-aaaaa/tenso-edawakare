@@ -60,6 +60,28 @@
   // part:pickN:begin（shared-workflows の template/parts/data/pickN.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
   function pickN(R, a, n) { return shuffle(R, a).slice(0, n); }
   // part:pickN:end
+  // part:wrongByRank:begin（shared-workflows の template/parts/data/wrongByRank.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
+  function wrongByRank(R, ans, pool, n) { const u = [...new Set(pool)].filter((v) => v !== ans), lo = u.filter((v) => v < ans), hi = u.filter((v) => v > ans); if (lo.length + hi.length < n) return pickN(R, u, n); const a = Math.max(0, n - hi.length), b = Math.min(n, lo.length), r = a + Math.floor(R() * (b - a + 1)); return [...pickN(R, lo, r), ...pickN(R, hi, n - r)]; }
+  // part:wrongByRank:end
+  // part:freshTag:begin（shared-workflows の template/parts/data/freshTag.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
+  function freshTag(tag, from) { const m = /\|(\d{4}-\d\d-\d\d):/.exec(String(tag || "")); return !m || m[1] >= from; }
+  // part:freshTag:end
+  // 数の選び肢は、2026-12-24 以降の日と練習だけ「正解より小さい選び肢の数」をどれも同じ割合にする（正解がいつも大きさの真ん中、をなくす。過去の日の問題は変えない）
+  let FRESH = false;
+  const numOf = (o) => { const ms = String(o).replace(/(\d),(?=\d{3})/g, "$1").match(/-?\d+(?:\.\d+)?万?/g); return ms && ms.length === 1 ? parseFloat(ms[0]) * (ms[0].endsWith("万") ? 1e4 : 1) : NaN; };
+  // 正解だけがいちばん長いと、長さだけで当たる。2026-12-24 以降の日と練習だけ、正解が最長になりそうなときは、同じくらい長い候補へ入れかえる
+  function lenFix(R, ans, ds, ws) {
+    const L = (x) => String(x).length;
+    if (typeof ans !== "string" || ds.length < 2 || ds.some((d) => typeof d !== "string") || L(ans) <= Math.max(...ds.map(L)) || R() >= 0.75) return ds;
+    const longer = ws.filter((w) => typeof w === "string" && L(w) >= L(ans) && !ds.includes(w) && w !== ans);
+    if (!longer.length) return ds;
+    const out = ds.slice(); out[ri(R, 0, out.length - 1)] = longer[ri(R, 0, longer.length - 1)]; return out;
+  }
+  function wrongOf(R, ans, ws, n) {
+    const u = [...new Set(ws)].filter((x) => x !== ans), byNum = new Map(u.map((x) => [numOf(x), x]));
+    if (!FRESH || typeof ans !== "string" || !Number.isFinite(numOf(ans)) || byNum.has(NaN) || byNum.size !== u.length || byNum.size < n || byNum.has(numOf(ans))) return FRESH ? lenFix(R, ans, pickN(R, ws, n), ws) : pickN(R, ws, n);
+    return wrongByRank(R, numOf(ans), [...byNum.keys()], n).map((v) => byNum.get(v));
+  }
   const MEDIA = { dan: "何段目に何人", goukei: "合計は何人", koeru: "何段目でこえる", tomeru: "どこで止める", shiryo: "資料" };
 
   // 数の書き方：3けたごとに「,」
@@ -144,13 +166,14 @@
         return { type: "act", media: MEDIA.tomeru, q: VSIT[si](N, m, K), opts: shuffle(R, [a, ...ds]).map(ppl), ans: ppl(a), ...mm, v: `${si}:${ds.join(".")}:${mm.mv}` }; } };
   };
   // ---- 資料の問題（2段目なし）。ans：答え、ws：まちがいの選び肢の候補、sit：問いの言い方 ----
-  function fact(sit, ans, ws) {
+  // more：長さや数の並びで答えが分かってしまわないよう足した候補（2026-12-24 以降の日と練習だけ使う。過去の日の問題は変えない）
+  function fact(sit, ans, ws, more = []) {
     return (R, lv) => {
-      const si = ri(R, 0, sit.length - 1), ds = pickN(R, ws, nOpt(lv));
-      return { type: "fact", media: MEDIA.shiryo, q: sit[si], opts: shuffle(R, [ans, ...ds]), ans, grp: null, gwhy: "", v: `${si}:${ds.map((d) => ws.indexOf(d)).join(".")}` };
+      const all = FRESH ? ws.concat(more) : ws, si = ri(R, 0, sit.length - 1), ds = wrongOf(R, ans, all, nOpt(lv));
+      return { type: "fact", media: MEDIA.shiryo, q: sit[si], opts: shuffle(R, [ans, ...ds]), ans, grp: null, gwhy: "", v: `${si}:${ds.map((d) => all.indexOf(d)).join(".")}` };
     };
   }
-  const F = (id, lv, src, name, look, key, why, sit, ans, ws) => ({ id, lv, num: 0, col: "shiryo", name, look, key, why, src, make: fact(sit, ans, ws) });
+  const F = (id, lv, src, name, look, key, why, sit, ans, ws, more) => ({ id, lv, num: 0, col: "shiryo", name, look, key, why, src, make: fact(sit, ans, ws, more) });
 
   const KINDS = [
     // ---- やさしい ----
@@ -158,7 +181,7 @@
     F("fkaku", 0, ["soumu"], "正しいか分からない情報は、安易に拡散しない", "総務省のすすめです。", "うのみにせず、まず立ち止まります。",
       "総務省は、目にした情報をうのみにせず、正確性が判断できない場合には安易に投稿・拡散しないことが大切、としています。",
       ["正しいか判断できない情報。総務省のすすめは？", "本当か分からない知らせが届いた。総務省がすすめるのは？", "正確性が判断できない情報は、どうする？"],
-      "安易に投稿・拡散しない", ["すぐに拡散する", "多くの人に早く送る", "大事そうなら拡散する", "文を少し変えて送る"]),
+      "安易に投稿・拡散しない", ["すぐに拡散する", "多くの人に早く送る", "大事そうなら拡散する", "文を少し変えて送る"], ["すぐに知り合い全員へ転送して知らせる","災害のときは確かめずに急いで拡散する","文を短くまとめ直してから広く投稿する"]),
     F("fkoteki", 0, ["noto"], "真偽の不確かな情報は、公的機関の情報や報道で確かめる", "国や市などの発表を見ます。", "総務省は「公的機関の情報や報道等」で確かめる、としています。",
       "総務省は、真偽の不確かな情報は安易に拡散せず、公的機関の情報や報道等で確かめるよう呼びかけています（能登半島地震のとき）。",
       ["本当か分からない災害の知らせ。何で確かめる？", "真偽の不確かな情報。総務省が言う確かめ先は？", "うわさが本当か、どこで確かめる？"],
@@ -173,11 +196,11 @@
     F("fyochi", 1, ["jma"], "日時を指定した地震の予知はデマ", "気象庁の「よくある質問」です。", "今の科学では、日時や場所を決めて予測できません。",
       "気象庁は、今の科学では大きな余震の具体的な日時や場所は予測できず、日時を指定して地震を予知する情報は科学的根拠のないうわさやデマと言える、としています。",
       ["「○月○日に大きな余震」という情報。気象庁は？", "日時を指定した地震の予知。気象庁の答えは？", "「あした大地震が来る」という知らせ。気象庁によると？"],
-      "科学的根拠のないうわさやデマ", ["気象庁が出した予知", "よく当たる情報", "専門家の正式な予報", "役所が確かめた情報"]),
+      "科学的根拠のないうわさやデマ", ["気象庁が出した予知", "よく当たる情報", "専門家の正式な予報", "役所が確かめた情報"], ["専門家が出した正式な地震の予報の一種","気象庁が事前に知らせている確かな予知情報","大きな余震の日時を前もって知らせる公式の情報"]),
     F("fhasshin", 1, ["soumu"], "情報の発信元を確かめる", "だれが書いたかを見ます。", "総務省の「確認方法」の1つです。",
       "総務省は確認方法として、他の情報と比べる・情報の発信元を確かめる・いつ頃書かれたか確かめる・一次情報を確かめる、をあげています。",
       ["総務省があげる、情報の確認方法の1つは？", "うそか本当か。総務省のすすめる確かめ方は？", "偽・誤情報に気をつける確認方法は？"],
-      "情報の発信元を確かめる", ["「いいね」の数を見る", "転送した人数を数える", "文の長さを見る", "絵や写真の多さを見る"]),
+      "情報の発信元を確かめる", ["「いいね」の数を見る", "転送した人数を数える", "文の長さを見る", "絵や写真の多さを見る"], ["投稿に付いた「いいね」の多さで決める","同じ文が何回も転送された数で決める","写真や絵がたくさん付いているかで決める"]),
     F("fyokare", 1, ["case21"], "誤った情報の拡散は、救助のさまたげになる", "救助が必要な人のことです。", "救助が必要な人に届かない場合もあります。",
       "総務省の事例集は、災害時には誤った情報が拡散し、救助のさまたげになり、救助が必要な人に届かない場合もある、としています。",
       ["災害時に誤った情報が広がると、救助はどうなる？", "良かれと思って広めた情報がデマだと、何が起きうる？", "誤った情報の拡散が、救助に与えることは？"],
@@ -185,7 +208,7 @@
     F("fshinrai", 1, ["soumu"], "発信元が分かっても、信頼できるか確かめる", "名前が書いてあっても、です。", "信頼できる人・サイトかを見ます。",
       "総務省は、発信元が明らかであっても、信頼できる人なのか、信頼できるWebサイトなのかを確認しよう、としています。",
       ["発信元の名前が書いてある情報。総務省のすすめは？", "だれが書いたか分かる投稿。それでも見ることは？", "発信元が明らかな情報は、そのまま信じてよい？"],
-      "信頼できる人・サイトか確かめる", ["そのまま信じてよい", "すぐ転送してよい", "確かめなくてよい", "有名なら何でも正しい"]),
+      "信頼できる人・サイトか確かめる", ["そのまま信じてよい", "すぐ転送してよい", "確かめなくてよい", "有名なら何でも正しい"], ["有名な人が書いているなら、何でも正しい","名前が書いてあれば、確かめずにそのまま転送する","発信元が明らかなら、内容を調べる必要はない"]),
     F("fyomikurabe", 1, ["soumu"], "複数の情報を読み比べる", "1つだけで決めません。", "総務省の「他の情報と比べてみる」です。",
       "総務省は、ネット検索し、複数の情報を読み比べよう、としています（他の情報と比べてみる）。",
       ["1つの投稿を見た。総務省のすすめは？", "うわさを見たとき、他の情報とは？", "「他の情報と比べてみる」とは？"],
@@ -197,7 +220,7 @@
     F("fkyujo", 2, ["hakusho"], "能登半島地震：「救助要請」の投稿は約21,000件", "令和6年版 情報通信白書です。", "1万より多く、10万より少ない数です。",
       "総務省の情報通信白書は、能登半島地震で「救助要請」に関する投稿が約21,000件あったとされる、としています。",
       ["能登半島地震で「救助要請」の投稿は約何件とされる？", "白書の数：能登半島地震の「救助要請」の投稿は？", "能登半島地震、「救助要請」に関する投稿の数は？"],
-      "約21,000件", ["約210件", "約2,100件", "約21万件", "約210万件"]),
+      "約21,000件", ["約210件", "約2,100件", "約21万件", "約210万件"], ["約21件","約21億件","約2,100万件"]),
     F("fjinko", 2, ["hakusho"], "能登半島地震：「人工地震」を含む投稿は約10万件", "令和6年版 情報通信白書です。", "1万より多い数です。",
       "総務省の情報通信白書は、能登半島地震で「人工地震」であるとの言葉を含む投稿が約10万件あった、としています。",
       ["能登半島地震で「人工地震」を含む投稿は約何件？", "白書の数：「人工地震」という言葉を含む投稿は？", "能登半島地震、「人工地震」の投稿の数は？"],
@@ -222,6 +245,7 @@
   function make(tag) {
     const [kind] = String(tag).split("|"), k = Object.prototype.hasOwnProperty.call(BY, kind) ? BY[kind] : null;
     if (!k) return null;
+    FRESH = freshTag(tag, "2026-12-24");
     const p = k.make(rng(seedOf(tag)), k.lv);
     return { tag, kind, lv: k.lv, name: k.name, look: k.look, key: k.key, why: k.why, col: k.col, N: k.N || 0, k: k.k || 0, m: k.m || 0, X: k.X || 0, num: k.num, src: k.src.map((s) => SRC[s]), ...p };
   }
